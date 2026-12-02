@@ -51,6 +51,15 @@ void main() {
       final smoothed = AttitudeHeadingCalculator.smoothAngleDeg(358.0, 2.0, 0.5);
       expect(smoothed, anyOf(closeTo(0.0, 0.01), closeTo(360.0, 0.01)));
     });
+
+    test('formats English and Korean cardinal directions', () {
+      expect(AttitudeHeadingCalculator.formatCardinalDirection(0), 'N');
+      expect(AttitudeHeadingCalculator.formatKoreanDirection(0), '북');
+      expect(AttitudeHeadingCalculator.formatCardinalDirection(90), 'E');
+      expect(AttitudeHeadingCalculator.formatKoreanDirection(90), '동');
+      expect(AttitudeHeadingCalculator.formatCardinalDirection(225), 'SW');
+      expect(AttitudeHeadingCalculator.formatKoreanDirection(225), '남서');
+    });
   });
 
   group('FlightLogDatabase', () {
@@ -130,6 +139,7 @@ void main() {
         database: testDb,
         enableSensors: false,
         enableLocation: false,
+        enableCamera: false,
       ),
     );
     await tester.pumpAndSettle();
@@ -137,8 +147,17 @@ void main() {
     expect(find.text('ATTITUDE · CLASSIC MODE'), findsOneWidget);
     expect(find.text('ROLL'), findsOneWidget);
     expect(find.text('PITCH'), findsOneWidget);
-    expect(find.text('HDG (N)'), findsOneWidget);
+    expect(find.text('HDG (N · 북)'), findsOneWidget);
+    expect(find.text('00:00 / 03:00'), findsOneWidget);
     expect(find.text('0건'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.videocam_off));
+    await tester.pumpAndSettle();
+    expect(find.text('ATTITUDE · HUD · CAMERA'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.videocam));
+    await tester.pumpAndSettle();
+    expect(find.text('ATTITUDE · CLASSIC MODE'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.save_alt));
     await tester.pumpAndSettle();
@@ -150,5 +169,86 @@ void main() {
 
     expect(find.text('SQLite 비행 기록 (1건)'), findsOneWidget);
     expect(find.textContaining('HDG 0.0° (N)'), findsOneWidget);
+  });
+
+  testWidgets('Recording automatically stops at max duration',
+      (WidgetTester tester) async {
+    final testDb = FlightLogDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      dbPath: inMemoryDatabasePath,
+    );
+    addTearDown(() async => testDb.close());
+
+    await tester.pumpWidget(
+      AttitudeIndicatorApp(
+        database: testDb,
+        enableSensors: false,
+        enableLocation: false,
+        enableCamera: false,
+        maxRecordingDuration: const Duration(seconds: 2),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('00:00 / 00:02'), findsOneWidget);
+
+    await tester.tap(find.text('기록 시작'));
+    await tester.pump();
+    expect(find.text('중지 (REC)'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('00:01 / 00:02'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    expect(find.text('기록 시작'), findsOneWidget);
+    expect(find.text('00:00 / 00:02'), findsOneWidget);
+    expect(find.textContaining('최대 기록 시간(2초)'), findsOneWidget);
+  });
+
+  testWidgets('Heading is never reset on calibration, mode switch, or recording stop',
+      (WidgetTester tester) async {
+    final testDb = FlightLogDatabase(
+      databaseFactory: databaseFactoryFfiNoIsolate,
+      dbPath: inMemoryDatabasePath,
+    );
+    addTearDown(() async => testDb.close());
+
+    await tester.pumpWidget(
+      AttitudeIndicatorApp(
+        database: testDb,
+        enableSensors: false,
+        enableLocation: false,
+        enableCamera: false,
+        initialHeadingDeg: 135.0,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('HDG (SE · 남동)'), findsOneWidget);
+    expect(find.text('135°'), findsOneWidget);
+
+    // 영점 조절(Calibration) 실행 후에도 방위는 리셋되지 않음
+    await tester.tap(find.byIcon(Icons.gps_fixed));
+    await tester.pumpAndSettle();
+    expect(find.text('HDG (SE · 남동)'), findsOneWidget);
+    expect(find.text('135°'), findsOneWidget);
+
+    // 야간 모드 전환 및 카메라 모드 전환 후에도 방위는 리셋되지 않음
+    await tester.tap(find.byIcon(Icons.nightlight_round));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.videocam_off));
+    await tester.pumpAndSettle();
+    expect(find.text('HDG (SE · 남동)'), findsOneWidget);
+    expect(find.text('135°'), findsOneWidget);
+
+    // 기록 시작/중지 후에도 방위는 리셋되지 않음
+    await tester.tap(find.text('기록 시작'));
+    await tester.pump();
+    await tester.tap(find.text('중지 (REC)'));
+    await tester.pumpAndSettle();
+    expect(find.text('HDG (SE · 남동)'), findsOneWidget);
+    expect(find.text('135°'), findsOneWidget);
   });
 }

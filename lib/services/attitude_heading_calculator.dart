@@ -62,4 +62,11 @@ class AttitudeHeadingCalculator {
     final index = ((normalized + 22.5) / 45.0).floor() % 8;
     return directions[index];
   }
+
+  static String formatKoreanDirection(double headingDeg) {
+    const directions = ['북', '북동', '동', '남동', '남', '남서', '서', '북서'];
+    final normalized = ((headingDeg % 360.0) + 360.0) % 360.0;
+    final index = ((normalized + 22.5) / 45.0).floor() % 8;
+    return directions[index];
+  }
 }
