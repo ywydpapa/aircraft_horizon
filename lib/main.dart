@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
@@ -11,7 +12,13 @@ import 'services/attitude_heading_calculator.dart';
 import 'services/flight_log_database.dart';
 
 void main() {
-  runApp(const AttitudeIndicatorApp());
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+  ]).then((_) {
+    runApp(const AttitudeIndicatorApp());
+  });
 }
 
 class AttitudeIndicatorApp extends StatelessWidget {
@@ -102,6 +109,12 @@ class _HorizonScreenState extends State<HorizonScreen>
   // 주간(Classic) / 야간(Night) 모드 토글
   bool _isNightMode = false;
 
+  // 방향 반전, 거치 모드 및 감도 설정
+  bool _invertRoll = false;
+  bool _invertPitch = false;
+  bool _isFlatMode = false; // false: 세로 거치(Upright), true: 바닥 수평(Flat)
+  double _sensitivity = 2.0; // 기본 감도 배율 (작게 움직이는 문제 보완)
+
   // 카메라 배경(HUD) 모드 상태
   bool _isCameraMode = false;
   bool _isCameraInitializing = false;
@@ -125,8 +138,8 @@ class _HorizonScreenState extends State<HorizonScreen>
   static const double _headingAlpha = 0.18;
   DateTime? _lastGyroTime;
 
-  double get _roll => _rawRoll - _rollOffset;
-  double get _pitch => _rawPitch - _pitchOffset;
+  double get _roll => (_invertRoll ? -1.0 : 1.0) * (_rawRoll - _rollOffset) * _sensitivity;
+  double get _pitch => (_invertPitch ? -1.0 : 1.0) * (_rawPitch - _pitchOffset) * _sensitivity;
 
   @override
   void initState() {
@@ -273,12 +286,19 @@ class _HorizonScreenState extends State<HorizonScreen>
             ) *
             180.0 /
             math.pi;
-        final accelPitch = math.atan2(
-              -event.y,
-              math.sqrt(event.x * event.x + event.z * event.z),
-            ) *
-            180.0 /
-            math.pi;
+        final accelPitch = _isFlatMode
+            ? math.atan2(
+                event.y,
+                math.sqrt(event.x * event.x + event.z * event.z),
+              ) *
+              180.0 /
+              math.pi
+            : math.atan2(
+                -event.y,
+                math.sqrt(event.x * event.x + event.z * event.z),
+              ) *
+              180.0 /
+              math.pi;
 
         final now = DateTime.now();
         if (_lastGyroTime == null) {
@@ -653,6 +673,94 @@ class _HorizonScreenState extends State<HorizonScreen>
               _isNightMode ? Icons.wb_sunny : Icons.nightlight_round,
               color: accentColor,
             ),
+          ),
+          PopupMenuButton<String>(
+            icon: Icon(Icons.settings, color: accentColor),
+            tooltip: '설정 및 센서 방향 보정',
+            onSelected: (value) {
+              setState(() {
+                if (value == 'invert_roll') {
+                  _invertRoll = !_invertRoll;
+                } else if (value == 'invert_pitch') {
+                  _invertPitch = !_invertPitch;
+                } else if (value == 'flat_mode') {
+                  _isFlatMode = !_isFlatMode;
+                } else if (value == 'sens_1.0') {
+                  _sensitivity = 1.0;
+                } else if (value == 'sens_1.5') {
+                  _sensitivity = 1.5;
+                } else if (value == 'sens_2.0') {
+                  _sensitivity = 2.0;
+                } else if (value == 'sens_3.0') {
+                  _sensitivity = 3.0;
+                }
+              });
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'invert_roll',
+                child: Row(
+                  children: [
+                    Icon(
+                      _invertRoll ? Icons.check_box : Icons.check_box_outline_blank,
+                      size: 20,
+                      color: accentColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Text('Roll 반전 (${_invertRoll ? "켜짐" : "꺼짐"})'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'invert_pitch',
+                child: Row(
+                  children: [
+                    Icon(
+                      _invertPitch ? Icons.check_box : Icons.check_box_outline_blank,
+                      size: 20,
+                      color: accentColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Text('Pitch 반전 (${_invertPitch ? "켜짐" : "꺼짐"})'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'flat_mode',
+                child: Row(
+                  children: [
+                    Icon(
+                      _isFlatMode ? Icons.check_box : Icons.check_box_outline_blank,
+                      size: 20,
+                      color: accentColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Text('바닥 수평 모드 (${_isFlatMode ? "켜짐" : "꺼짐"})'),
+                  ],
+                ),
+              ),
+              const PopupMenuDivider(),
+              PopupMenuItem(
+                enabled: false,
+                child: Text('감도 설정: ${_sensitivity.toStringAsFixed(1)}x', style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+              PopupMenuItem(
+                value: 'sens_1.0',
+                child: Text('  • 1.0x (기본) ${_sensitivity == 1.0 ? "✓" : ""}'),
+              ),
+              PopupMenuItem(
+                value: 'sens_1.5',
+                child: Text('  • 1.5x ${_sensitivity == 1.5 ? "✓" : ""}'),
+              ),
+              PopupMenuItem(
+                value: 'sens_2.0',
+                child: Text('  • 2.0x (추천) ${_sensitivity == 2.0 ? "✓" : ""}'),
+              ),
+              PopupMenuItem(
+                value: 'sens_3.0',
+                child: Text('  • 3.0x (민감) ${_sensitivity == 3.0 ? "✓" : ""}'),
+              ),
+            ],
           ),
         ],
       ),
